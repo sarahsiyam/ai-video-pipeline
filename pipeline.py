@@ -36,6 +36,8 @@ def run_check(video: Path | None) -> int:
             "analyze.py",
             "visual_plan.py",
             "enrich.py",
+            "review.py",
+            "export.py",
             "video_utils.py",
         )
         if not Path(name).is_file()
@@ -277,7 +279,10 @@ def run_analyze(video: Path, force: bool = False) -> None:
 
 
 def run_visual_plan() -> None:
-    print("[5/5] Visual Planning...", flush=True)
+    if output_is_newer(VISUAL_PLAN, [FINAL_TRANSCRIPT, CUT_LIST]):
+        print(f"[5/7] Visual Planning skipped: {VISUAL_PLAN} is current", flush=True)
+        return
+    print("[5/7] Visual Planning...", flush=True)
     run_stage([
         sys.executable,
         "visual_plan.py",
@@ -288,11 +293,14 @@ def run_visual_plan() -> None:
         "--output",
         str(VISUAL_PLAN),
     ])
-    print(f"[5/5] Visual Planning complete: {VISUAL_PLAN}", flush=True)
+    print(f"[5/7] Visual Planning complete: {VISUAL_PLAN}", flush=True)
 
 
 def run_enrichment() -> None:
-    print("[6/6] Enrichment...", flush=True)
+    if output_is_newer(ENRICHMENT, [VISUAL_PLAN, FINAL_TRANSCRIPT, CUT_LIST]):
+        print(f"[6/7] Enrichment skipped: {ENRICHMENT} is current", flush=True)
+        return
+    print("[6/7] Enrichment...", flush=True)
     run_stage([
         sys.executable,
         "enrich.py",
@@ -303,7 +311,37 @@ def run_enrichment() -> None:
         "--output",
         str(ENRICHMENT),
     ])
-    print(f"[6/6] Enrichment complete: {ENRICHMENT}", flush=True)
+    print(f"[6/7] Enrichment complete: {ENRICHMENT}", flush=True)
+
+
+def run_export(
+    video: Path,
+    output: Path,
+    burn_in: bool = False,
+    no_captions: bool = False,
+) -> None:
+    print("[7/7] Export...", flush=True)
+    command = [
+        sys.executable,
+        "export.py",
+        "--video",
+        str(video),
+        "--cut-list",
+        str(CUT_LIST),
+        "--enrichment",
+        str(ENRICHMENT),
+        "--output",
+        str(output),
+    ]
+    if burn_in:
+        command.append("--burn-in")
+    if no_captions:
+        command.append("--no-captions")
+    try:
+        run_stage(command)
+    except subprocess.CalledProcessError as error:
+        print("[7/7] Export failed; see the error above.", file=sys.stderr, flush=True)
+        raise SystemExit(error.returncode) from error
 
 
 def main() -> int:
@@ -316,6 +354,10 @@ def main() -> int:
     )
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--merge-only", action="store_true")
+    parser.add_argument("--export-output", default="exported.mp4")
+    export_options = parser.add_mutually_exclusive_group()
+    export_options.add_argument("--burn-in", action="store_true")
+    export_options.add_argument("--no-captions", action="store_true")
     args = parser.parse_args()
 
     video = Path(args.video) if args.video else None
@@ -339,6 +381,12 @@ def main() -> int:
         run_analyze(video, force=True)
         run_visual_plan()
         run_enrichment()
+        run_export(
+            video,
+            Path(args.export_output),
+            burn_in=args.burn_in,
+            no_captions=args.no_captions,
+        )
         return 0
 
     run_whisper(video, whisper)
@@ -348,6 +396,12 @@ def main() -> int:
     run_analyze(video)
     run_visual_plan()
     run_enrichment()
+    run_export(
+        video,
+        Path(args.export_output),
+        burn_in=args.burn_in,
+        no_captions=args.no_captions,
+    )
     return 0
 
 
