@@ -1,0 +1,228 @@
+import argparse
+import json
+import difflib
+import re
+from pathlib import Path
+
+from video_utils import get_video_duration
+
+
+DIACRITICS = re.compile(r"[\u0610-\u061a\u064b-\u065f\u0670]")
+PUNCTUATION = re.compile(r"[^\w\s]", re.UNICODE)
+PLACEHOLDERS = {
+    "undefined",
+    "null",
+    "nan",
+    "loading",
+    "error",
+    "placeholder",
+    "none",
+    "اشتركوا في القناة",
+}
+FILLER_WORDS = {"اه", "آه", "أه", "مم", "ممم", "يعني", "يعنييي", "أمم", "امم", "اممم", "هه"}
+HALLUCINATION_PHRASES = (
+    "اشتركوا في القناة",
+    "لا تنسوا الاشتراك",
+    "شكرا للمشاهدة",
+    "شكرا على المشاهدة",
+    "ترجمة نانسي قنقر",
+)
+
+
+def normalize_for_comparison(text: str) -> str:
+    text = DIACRITICS.sub("", text)
+    text = text.replace("\u0640", "")
+    text = text.replace("أ", "ا").replace("إ", "ا").replace("آ", "ا")
+    text = text.replace("ى", "ي")
+    text = PUNCTUATION.sub(" ", text)
+    return " ".join(text.split())
+
+
+def is_clean_cohere_text(text: str) -> bool:
+    cleaned = normalize_for_comparison(text).strip()
+    if len(cleaned) < 3:
+        return False
+    return cleaned.lower() not in PLACEHOLDERS
+
+
+def has_possible_transcription_error(text: str) -> bool:
+    words = normalize_for_comparison(text).split()
+    if not words:
+        return False
+    for index in range(len(words) - 3):
+        window = [word.lower() for word in words[index:index + 4]]
+        if len(set(window)) == 1:
+            return True
+    return any(
+        len(word) >= 4
+        and not any("\u0600" <= char <= "\u06ff" for char in word)
+        for word in words
+    )
+
+
+def is_filler(text: str) -> bool:
+    words = normalize_for_comparison(text).split()
+    return bool(words) and set(words).issubset(FILLER_WORDS)
+
+
+def is_hallucination(text: str) -> bool:
+    words = normalize_for_comparison(text).split()
+    for phrase in HALLUCINATION_PHRASES:
+        phrase_words = normalize_for_comparison(phrase).split()
+        length = len(phrase_words)
+        if any(
+            words[index:index + length] == phrase_words
+            for index in range(len(words) - length + 1)
+        ):
+            return True
+    return False
+
+
+def merge_transcripts(
+    video: Path,
+    whisper_path: Path,
+    cohere_path: Path,
+    output_path: Path,
+    text_source: str,
+) -> dict:
+    duration = get_video_duration(video)
+    whisper = json.loads(whisper_path.read_text(encoding="utf-8"))
+    cohere = (
+        json.loads(cohere_path.read_text(encoding="utf-8"))
+        if cohere_path.is_file()
+        else {"segments": []}
+    )
+    whisper_source = Path(str(whisper.get("source", video.name))).name
+    if whisper_source != video.name:
+        raise ValueError(
+            f"Whisper transcript source {whisper_source!r} does not match {video.name!r}"
+        )
+    cohere_source = cohere.get("source")
+    if cohere_source and Path(str(cohere_source)).name != video.name:
+        raise ValueError(
+            f"Cohere transcript source {cohere_source!r} does not match {video.name!r}"
+        )
+    whisper_segments = whisper["segments"]
+    cohere_segments = cohere.get("segments", [])
+    cohere_by_timing = {
+        (
+            round(float(segment["start"]), 3),
+            round(float(segment["end"]), 3),
+        ): str(segment.get("text", "")).strip()
+        for segment in cohere_segments
+    }
+    merged_segments = []
+
+    for index, whisper_segment in enumerate(whisper_segments):
+        start = max(0.0, min(float(whisper_segment["start"]), duration))
+        end = max(start, min(float(whisper_segment["end"]), duration))
+        if end <= start:
+            continue
+        start = round(start, 2)
+        end = round(min(end, duration), 2)
+        duration_seconds = round(max(0.0, end - start), 2)
+
+        whisper_text = str(whisper_segment.get("text", "")).strip()
+        cohere_text = ""
+        if text_source == "cohere":
+            cohere_text = cohere_by_timing.get(
+                (round(float(whisper_segment["start"]), 3), round(float(whisper_segment["end"]), 3)),
+                "",
+            )
+            if not cohere_text and index < len(cohere_segments):
+                cohere_text = str(
+                    cohere_segments[index].get("text", "")
+                ).strip()
+        cohere_valid = is_clean_cohere_text(cohere_text)
+        text = cohere_text if cohere_valid else whisper_text
+        selected_source = "cohere" if text_source == "cohere" and cohere_valid else "whisper"
+
+        normalized_whisper = normalize_for_comparison(whisper_text)
+        normalized_cohere = normalize_for_comparison(cohere_text)
+        if not normalized_whisper or not normalized_cohere:
+            text_similarity = 0.0
+        else:
+            text_similarity = round(
+                difflib.SequenceMatcher(
+                    None,
+                    normalized_whisper,
+                    normalized_cohere,
+                ).ratio(),
+                2,
+            )
+
+        is_fallback = text_source == "cohere" and not cohere_valid
+        already_cut_class = is_filler(text) or is_hallucination(text)
+        review_required = (
+            text_similarity < 0.40
+            and not is_fallback
+            and not already_cut_class
+        )
+        review_reason = "text_sources_disagree" if review_required else None
+        if (
+            has_possible_transcription_error(text)
+            and not is_fallback
+            and not already_cut_class
+        ):
+            review_required = True
+            review_reason = "possible_transcription_error"
+
+        merged_segments.append({
+            "id": f"seg_{len(merged_segments) + 1:03d}",
+            "start": start,
+            "end": end,
+            "duration": duration_seconds,
+            "text": text,
+            "whisper_text": whisper_text,
+            "cohere_text": cohere_text,
+            "text_source": selected_source,
+            "review_required": review_required,
+            "review_reason": review_reason,
+            "text_similarity": text_similarity,
+        })
+
+    result = {
+        "source": video.name,
+        "timing_source": "whisper",
+        "text_source": text_source,
+        "segments": merged_segments,
+    }
+    output_path.write_text(
+        json.dumps(result, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    return result
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--video", default="1.mp4")
+    parser.add_argument("--whisper")
+    parser.add_argument("--cohere")
+    parser.add_argument("--output", default="transcript_final.json")
+    parser.add_argument("--text-source", choices=("cohere", "whisper"), default="cohere")
+    args = parser.parse_args()
+
+    video = Path(args.video)
+    stem = video.stem
+    whisper_path = Path(args.whisper or f"transcript_{stem}_whisper.json")
+    cohere_path = Path(args.cohere or f"transcript_{stem}_cohere.json")
+    output_path = Path(args.output)
+
+    result = merge_transcripts(
+        video,
+        whisper_path,
+        cohere_path,
+        output_path,
+        args.text_source,
+    )
+    print(
+        f"Created {output_path}: {len(result['segments'])} segments "
+        f"(timings=whisper, text={args.text_source})",
+        flush=True,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

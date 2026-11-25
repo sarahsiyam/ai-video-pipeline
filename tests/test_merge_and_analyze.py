@@ -1,0 +1,149 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from analyze import analyze, classify_segment
+from merge_transcripts import merge_transcripts
+
+
+class MergeAndAnalyzeTests(unittest.TestCase):
+    def setUp(self):
+        self.video = Path("1.mp4")
+        self.temp_directory = tempfile.TemporaryDirectory()
+        self.temp = Path(self.temp_directory.name)
+        self.whisper = self.temp / "whisper.json"
+        self.cohere = self.temp / "cohere.json"
+        self.output = self.temp / "transcript_final.json"
+
+    def tearDown(self):
+        self.temp_directory.cleanup()
+
+    def write_sources(self, whisper_segments, cohere_segments):
+        self.whisper.write_text(
+            json.dumps({"source": "1.mp4", "segments": whisper_segments}),
+            encoding="utf-8",
+        )
+        self.cohere.write_text(
+            json.dumps({"source": "1.mp4", "segments": cohere_segments}),
+            encoding="utf-8",
+        )
+
+    def test_empty_cohere_falls_back_to_whisper(self):
+        self.write_sources(
+            [{"start": 0.0, "end": 1.0, "text": "النص الصحيح"}],
+            [{"start": 0.0, "end": 1.0, "text": ""}],
+        )
+        result = merge_transcripts(
+            self.video, self.whisper, self.cohere, self.output, "cohere"
+        )
+        segment = result["segments"][0]
+        self.assertEqual(segment["text"], "النص الصحيح")
+        self.assertEqual(segment["text_source"], "whisper")
+
+    def test_disagreement_sets_review(self):
+        self.write_sources(
+            [{"start": 0.0, "end": 2.0, "text": "اشتركوا في القناة"}],
+            [{"start": 0.0, "end": 2.0, "text": "نص مختلف تماما"}],
+        )
+        result = merge_transcripts(
+            self.video, self.whisper, self.cohere, self.output, "cohere"
+        )
+        segment = result["segments"][0]
+        self.assertTrue(segment["review_required"])
+        self.assertEqual(segment["review_reason"], "text_sources_disagree")
+
+    def test_similarity_below_40_sets_review(self):
+        self.write_sources(
+            [{"start": 0.0, "end": 2.0, "text": "كلام واحد"}],
+            [{"start": 0.0, "end": 2.0, "text": "عبارة مختلفة تماما"}],
+        )
+        result = merge_transcripts(
+            self.video, self.whisper, self.cohere, self.output, "cohere"
+        )
+        segment = result["segments"][0]
+        self.assertLess(segment["text_similarity"], 0.40)
+        self.assertTrue(segment["review_required"])
+        self.assertEqual(segment["review_reason"], "text_sources_disagree")
+
+    def test_standalone_filler_is_cut(self):
+        result = classify_segment(
+            {"id": "seg_001", "start": 0.0, "end": 1.0, "text": "اممم"}
+        )
+        self.assertEqual(result["action"], "cut")
+        self.assertEqual(result["reason"], "filler")
+
+    def test_useful_sentence_containing_يعني_is_keep(self):
+        result = classify_segment(
+            {
+                "id": "seg_001",
+                "start": 0.0,
+                "end": 2.0,
+                "text": "يعني احنا هنروح السوق النهاردة",
+            }
+        )
+        self.assertEqual(result["action"], "keep")
+
+    def test_standalone_hallucination_is_cut(self):
+        result = classify_segment(
+            {
+                "id": "seg_001",
+                "start": 0.0,
+                "end": 2.0,
+                "text": "اشتركوا في القناة",
+            }
+        )
+        self.assertEqual(result["action"], "cut")
+        self.assertEqual(result["reason"], "hallucination")
+
+    def test_short_unintelligible_segment_is_short_noise(self):
+        result = classify_segment(
+            {"id": "seg_001", "start": 0.0, "end": 0.5, "text": "نقر"}
+        )
+        self.assertEqual(result["action"], "cut")
+        self.assertEqual(result["reason"], "short_noise")
+
+    def test_timestamps_are_clipped_and_ids_are_sequential(self):
+        self.write_sources(
+            [{"start": 0.0, "end": 49.66, "text": "نص الاختبار"}],
+            [{"start": 0.0, "end": 49.66, "text": "نص الاختبار"}],
+        )
+        result = merge_transcripts(
+            self.video, self.whisper, self.cohere, self.output, "cohere"
+        )
+        segment = result["segments"][0]
+        self.assertLessEqual(segment["end"], 33.52)
+        self.assertEqual(segment["id"], "seg_001")
+        self.assertEqual(segment["duration"], round(segment["end"] - segment["start"], 2))
+
+        ids = [item["id"] for item in result["segments"]]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertEqual(ids, [f"seg_{index:03d}" for index in range(1, len(ids) + 1)])
+
+    def test_summary_counts_are_correct(self):
+        data = {
+            "source": "1.mp4",
+            "segments": [
+                {"id": "seg_001", "start": 0.0, "end": 2.0, "text": "كلام طبيعي"},
+                {"id": "seg_002", "start": 2.0, "end": 3.0, "text": "اممم"},
+                {
+                    "id": "seg_003",
+                    "start": 3.0,
+                    "end": 5.0,
+                    "text": "نص غير واضح",
+                    "review_required": True,
+                },
+            ],
+        }
+        result = analyze(data, duration=33.52)
+        summary = result["summary"]
+        self.assertEqual(summary["total_segments"], 3)
+        self.assertEqual(summary["keep"], 1)
+        self.assertEqual(summary["cut"], 1)
+        self.assertEqual(summary["review"], 1)
+        self.assertEqual(summary["estimated_kept_duration"], 2.0)
+        self.assertEqual(summary["estimated_cut_duration"], 1.0)
+
+
+if __name__ == "__main__":
+    unittest.main()
