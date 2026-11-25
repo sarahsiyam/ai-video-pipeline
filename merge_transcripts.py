@@ -78,12 +78,64 @@ def is_hallucination(text: str) -> bool:
     return False
 
 
+def apply_text_corrections(
+    segments: list[dict],
+    video: Path,
+    corrections_path: Path | None,
+) -> None:
+    if corrections_path is None or not corrections_path.is_file():
+        return
+    try:
+        corrections_data = json.loads(
+            corrections_path.read_text(encoding="utf-8")
+        )
+    except (OSError, json.JSONDecodeError) as error:
+        raise ValueError(f"cannot read corrections {corrections_path}: {error}") from error
+    if not isinstance(corrections_data, dict):
+        raise ValueError("corrections.json must contain a JSON object")
+    corrections = corrections_data.get("corrections")
+    if corrections_data.get("version") != 1 or not isinstance(corrections, list):
+        raise ValueError("corrections.json must use version 1 with a corrections array")
+
+    segments_by_id = {segment["id"]: segment for segment in segments}
+    for correction in corrections:
+        if not isinstance(correction, dict):
+            raise ValueError("corrections.json items must be objects")
+        source_video = correction.get("video")
+        segment_id = correction.get("segment_id")
+        find_text = correction.get("find")
+        replacement = correction.get("replace")
+        if not all(
+            isinstance(value, str) and value
+            for value in (source_video, segment_id, find_text)
+        ) or not isinstance(replacement, str):
+            raise ValueError(
+                "each correction must contain non-empty video, segment_id, find, "
+                "and a string replace"
+            )
+        if Path(source_video).name != video.name:
+            continue
+        if segment_id not in segments_by_id:
+            raise ValueError(
+                f"correction targets missing segment {segment_id} in {video.name}"
+            )
+        segment = segments_by_id[segment_id]
+        occurrences = segment["text"].count(find_text)
+        if occurrences != 1:
+            raise ValueError(
+                f"correction for {video.name} {segment_id} expected exactly one "
+                f"occurrence of {find_text!r}, found {occurrences}"
+            )
+        segment["text"] = segment["text"].replace(find_text, replacement, 1)
+
+
 def merge_transcripts(
     video: Path,
     whisper_path: Path,
     cohere_path: Path,
     output_path: Path,
     text_source: str,
+    corrections_path: Path | None = None,
 ) -> dict:
     duration = get_video_duration(video)
     whisper = json.loads(whisper_path.read_text(encoding="utf-8"))
@@ -181,6 +233,7 @@ def merge_transcripts(
             "text_similarity": text_similarity,
         })
 
+    apply_text_corrections(merged_segments, video, corrections_path)
     result = {
         "source": video.name,
         "timing_source": "whisper",
@@ -199,6 +252,7 @@ def main() -> int:
     parser.add_argument("--video", default="1.mp4")
     parser.add_argument("--whisper")
     parser.add_argument("--cohere")
+    parser.add_argument("--corrections", default="corrections.json")
     parser.add_argument("--output", default="transcript_final.json")
     parser.add_argument("--text-source", choices=("cohere", "whisper"), default="cohere")
     args = parser.parse_args()
@@ -215,6 +269,7 @@ def main() -> int:
         cohere_path,
         output_path,
         args.text_source,
+        Path(args.corrections),
     )
     print(
         f"Created {output_path}: {len(result['segments'])} segments "

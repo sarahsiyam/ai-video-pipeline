@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "corrections": [
+    {
+      "video": "1.mp4",
+      "segment_id": "seg_001",
+      "find": "ذوق مشنوق",
+      "replace": "لقمة حلوة"
+    }
+  ]
+}

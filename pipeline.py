@@ -14,6 +14,7 @@ FINAL_TRANSCRIPT = Path("transcript_final.json")
 CUT_LIST = Path("cut_list.json")
 VISUAL_PLAN = Path("visual_plan.json")
 ENRICHMENT = Path("enrichment.json")
+CORRECTIONS = Path("corrections.json")
 
 
 def output_is_newer(output: Path, input_paths: list[Path]) -> bool:
@@ -242,6 +243,8 @@ def run_merge(
     merge_inputs = [video, whisper]
     if text_source == "cohere" and cohere.is_file():
         merge_inputs.append(cohere)
+    if CORRECTIONS.is_file():
+        merge_inputs.append(CORRECTIONS)
     if not force and output_is_newer(FINAL_TRANSCRIPT, merge_inputs):
         print("[merge] done (skipped: transcript_final.json is newer)", flush=True)
         return
@@ -254,6 +257,8 @@ def run_merge(
         str(whisper),
         "--cohere",
         str(cohere),
+        "--corrections",
+        str(CORRECTIONS),
         "--output",
         str(FINAL_TRANSCRIPT),
         "--text-source",

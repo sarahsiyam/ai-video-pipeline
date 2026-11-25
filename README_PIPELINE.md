@@ -7,7 +7,27 @@ Whisper output: `transcript_1_whisper.json`
 Cohere output: `transcript_1_cohere.json`
 Merged output: `transcript_final.json`
 Cut list: `cut_list.json`
+Manual transcript corrections: `corrections.json`
 Enrichment/review input: `enrichment.json`
+
+`corrections.json` uses version 1 and applies exact replacements to the merged
+segment text only. Each `find` string must occur exactly once in the specified
+video and segment; missing or ambiguous matches fail the merge. Whisper/Cohere
+source text is left unchanged.
+
+```json
+{
+  "version": 1,
+  "corrections": [
+    {
+      "video": "1.mp4",
+      "segment_id": "seg_001",
+      "find": "ذوق مشنوق",
+      "replace": "لقمة حلوة"
+    }
+  ]
+}
+```
 
 Review captions before export (only approved captions are exported):
 `.venv/bin/python review.py --enrichment enrichment.json --list`

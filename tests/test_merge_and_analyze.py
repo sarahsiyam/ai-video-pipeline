@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from analyze import analyze, classify_segment
 from merge_transcripts import merge_transcripts
@@ -10,7 +11,7 @@ from merge_transcripts import merge_transcripts
 class MergeAndAnalyzeTests(unittest.TestCase):
     def setUp(self):
         self.video = Path("1.mp4")
-        self.temp_directory = tempfile.TemporaryDirectory()
+        self.temp_directory = tempfile.TemporaryDirectory(dir="/tmp")
         self.temp = Path(self.temp_directory.name)
         self.whisper = self.temp / "whisper.json"
         self.cohere = self.temp / "cohere.json"
@@ -29,14 +30,23 @@ class MergeAndAnalyzeTests(unittest.TestCase):
             encoding="utf-8",
         )
 
+    def merge_sources(self, corrections_path=None):
+        with patch("merge_transcripts.get_video_duration", return_value=33.52):
+            return merge_transcripts(
+                self.video,
+                self.whisper,
+                self.cohere,
+                self.output,
+                "cohere",
+                corrections_path,
+            )
+
     def test_empty_cohere_falls_back_to_whisper(self):
         self.write_sources(
             [{"start": 0.0, "end": 1.0, "text": "النص الصحيح"}],
             [{"start": 0.0, "end": 1.0, "text": ""}],
         )
-        result = merge_transcripts(
-            self.video, self.whisper, self.cohere, self.output, "cohere"
-        )
+        result = self.merge_sources()
         segment = result["segments"][0]
         self.assertEqual(segment["text"], "النص الصحيح")
         self.assertEqual(segment["text_source"], "whisper")
@@ -46,9 +56,7 @@ class MergeAndAnalyzeTests(unittest.TestCase):
             [{"start": 0.0, "end": 2.0, "text": "اشتركوا في القناة"}],
             [{"start": 0.0, "end": 2.0, "text": "نص مختلف تماما"}],
         )
-        result = merge_transcripts(
-            self.video, self.whisper, self.cohere, self.output, "cohere"
-        )
+        result = self.merge_sources()
         segment = result["segments"][0]
         self.assertTrue(segment["review_required"])
         self.assertEqual(segment["review_reason"], "text_sources_disagree")
@@ -58,9 +66,7 @@ class MergeAndAnalyzeTests(unittest.TestCase):
             [{"start": 0.0, "end": 2.0, "text": "كلام واحد"}],
             [{"start": 0.0, "end": 2.0, "text": "عبارة مختلفة تماما"}],
         )
-        result = merge_transcripts(
-            self.video, self.whisper, self.cohere, self.output, "cohere"
-        )
+        result = self.merge_sources()
         segment = result["segments"][0]
         self.assertLess(segment["text_similarity"], 0.40)
         self.assertTrue(segment["review_required"])
@@ -108,9 +114,7 @@ class MergeAndAnalyzeTests(unittest.TestCase):
             [{"start": 0.0, "end": 49.66, "text": "نص الاختبار"}],
             [{"start": 0.0, "end": 49.66, "text": "نص الاختبار"}],
         )
-        result = merge_transcripts(
-            self.video, self.whisper, self.cohere, self.output, "cohere"
-        )
+        result = self.merge_sources()
         segment = result["segments"][0]
         self.assertLessEqual(segment["end"], 33.52)
         self.assertEqual(segment["id"], "seg_001")
@@ -119,6 +123,95 @@ class MergeAndAnalyzeTests(unittest.TestCase):
         ids = [item["id"] for item in result["segments"]]
         self.assertEqual(len(ids), len(set(ids)))
         self.assertEqual(ids, [f"seg_{index:03d}" for index in range(1, len(ids) + 1)])
+
+    def test_correction_applies_only_to_target_segment(self):
+        self.write_sources(
+            [
+                {"start": 0.0, "end": 1.0, "text": "على ذوق مشنوق"},
+                {"start": 1.0, "end": 2.0, "text": "ذوق مشنوق مرة أخرى"},
+            ],
+            [
+                {"start": 0.0, "end": 1.0, "text": "على ذوق مشنوق"},
+                {"start": 1.0, "end": 2.0, "text": "ذوق مشنوق مرة أخرى"},
+            ],
+        )
+        corrections = self.temp / "corrections.json"
+        corrections.write_text(
+            json.dumps({
+                "version": 1,
+                "corrections": [
+                    {
+                        "video": "1.mp4",
+                        "segment_id": "seg_001",
+                        "find": "ذوق مشنوق",
+                        "replace": "لقمة حلوة",
+                    },
+                ],
+            }, ensure_ascii=False),
+            encoding="utf-8",
+        )
+
+        result = self.merge_sources(corrections)
+
+        first, second = result["segments"]
+        self.assertEqual(first["text"], "على لقمة حلوة")
+        self.assertEqual(first["whisper_text"], "على ذوق مشنوق")
+        self.assertEqual(first["cohere_text"], "على ذوق مشنوق")
+        self.assertEqual(second["text"], "ذوق مشنوق مرة أخرى")
+
+    def test_missing_correction_text_raises_clear_error(self):
+        self.write_sources(
+            [{"start": 0.0, "end": 1.0, "text": "some text"}],
+            [{"start": 0.0, "end": 1.0, "text": "some text"}],
+        )
+        corrections = self.temp / "corrections.json"
+        corrections.write_text(
+            json.dumps({
+                "version": 1,
+                "corrections": [{
+                    "video": "1.mp4",
+                    "segment_id": "seg_001",
+                    "find": "missing",
+                    "replace": "replacement",
+                }],
+            }),
+            encoding="utf-8",
+        )
+
+        with self.assertRaisesRegex(ValueError, "found 0"):
+            self.merge_sources(corrections)
+
+    def test_repeated_correction_text_raises_clear_error(self):
+        self.write_sources(
+            [{"start": 0.0, "end": 1.0, "text": "repeat repeat"}],
+            [{"start": 0.0, "end": 1.0, "text": "repeat repeat"}],
+        )
+        corrections = self.temp / "corrections.json"
+        corrections.write_text(
+            json.dumps({
+                "version": 1,
+                "corrections": [{
+                    "video": "1.mp4",
+                    "segment_id": "seg_001",
+                    "find": "repeat",
+                    "replace": "once",
+                }],
+            }),
+            encoding="utf-8",
+        )
+
+        with self.assertRaisesRegex(ValueError, "found 2"):
+            self.merge_sources(corrections)
+
+    def test_missing_corrections_file_leaves_text_unchanged(self):
+        self.write_sources(
+            [{"start": 0.0, "end": 1.0, "text": "ذوق مشنوق"}],
+            [{"start": 0.0, "end": 1.0, "text": "ذوق مشنوق"}],
+        )
+
+        result = self.merge_sources(self.temp / "not-present.json")
+
+        self.assertEqual(result["segments"][0]["text"], "ذوق مشنوق")
 
     def test_summary_counts_are_correct(self):
         data = {
