@@ -48,16 +48,45 @@ class EnrichmentTests(unittest.TestCase):
                         "status": "pending",
                     },
                     "visual_idea": {
+                        "type": "product_shot",
                         "text": "Show a clear close-up of the product.",
                         "status": "pending",
                     },
                     "motion_idea": {
+                        "type": "zoom_in",
                         "text": "Gradually zoom in on the visual.",
                         "status": "pending",
                     },
                     "egyptian_colloquial_title": None,
                 },
             ],
+        )
+
+    def test_skips_cut_segments(self):
+        result = build_enrichment(
+            self.transcript,
+            [
+                {
+                    "segment_id": "seg_002",
+                    "start": 3.5,
+                    "end": 4.0,
+                    "visual_type": "b_roll",
+                    "motion": "fade_in",
+                    "action": "cut",
+                },
+                {
+                    "segment_id": "seg_001",
+                    "start": 1.0,
+                    "end": 3.5,
+                    "visual_type": "product_shot",
+                    "motion": "zoom_in",
+                },
+            ],
+        )
+
+        self.assertEqual(
+            [segment["segment_id"] for segment in result["segments"]],
+            ["seg_001"],
         )
 
     def test_rejects_visual_plan_segments_without_transcript_text(self):

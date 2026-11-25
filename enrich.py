@@ -40,6 +40,8 @@ def build_enrichment(
     for segment in visual_plan:
         if not isinstance(segment, dict):
             raise ValueError("visual_plan.json items must be objects")
+        if segment.get("action") == "cut":
+            continue
         segment_id = str(segment.get("segment_id", ""))
         if not segment_id or segment_id not in text_by_id:
             raise ValueError(
@@ -62,16 +64,19 @@ def build_enrichment(
             "start": float(segment["start"]),
             "end": float(segment["end"]),
             "text": caption,
+            # Review status values: pending, approved, or rejected.
             "caption": {
                 "text": caption,
                 "direction": "rtl",
                 "status": "pending",
             },
             "visual_idea": {
+                "type": visual_type,
                 "text": VISUAL_IDEAS[visual_type],
                 "status": "pending",
             },
             "motion_idea": {
+                "type": motion,
                 "text": MOTION_IDEAS[motion],
                 "status": "pending",
             },
