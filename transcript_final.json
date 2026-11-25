@@ -1,0 +1,46 @@
+{
+  "source": "1.mp4",
+  "timing_source": "whisper",
+  "text_source": "cohere",
+  "segments": [
+    {
+      "id": "seg_001",
+      "start": 0.0,
+      "end": 7.68,
+      "duration": 7.68,
+      "text": "لحظات الحلوة بتبدأ من الفطار لما تجمع عيلتك على ذوق مشنوق مع موجة كل حب جبلك يدي",
+      "whisper_text": "الحظات الحلوة بتبدأ من الفطار. لما تجيب معها عائلتك على دقنة سنوات. معمولة كل حب. جبلي كيري",
+      "cohere_text": "لحظات الحلوة بتبدأ من الفطار لما تجمع عيلتك على ذوق مشنوق مع موجة كل حب جبلك يدي",
+      "text_source": "cohere",
+      "review_required": false,
+      "review_reason": null,
+      "text_similarity": 0.82
+    },
+    {
+      "id": "seg_002",
+      "start": 7.68,
+      "end": 19.68,
+      "duration": 12.0,
+      "text": "كيري بطعمها الغني والقشطة بتدي لأولادك الطاقة اللي محتاجينها والضحكة اللي بتنور يومك كيري الطعم اللي بيجمعنا",
+      "whisper_text": "بتعمل غني بالقشطر. بتجيب لأولادك الطاقة اللي محتاجينها. والضحك اللي بتنور يومي. كيري الطعام اللي بيجمعنا.",
+      "cohere_text": "كيري بطعمها الغني والقشطة بتدي لأولادك الطاقة اللي محتاجينها والضحكة اللي بتنور يومك كيري الطعم اللي بيجمعنا",
+      "text_source": "cohere",
+      "review_required": false,
+      "review_reason": null,
+      "text_similarity": 0.89
+    },
+    {
+      "id": "seg_003",
+      "start": 19.68,
+      "end": 33.52,
+      "duration": 13.84,
+      "text": "دي احلى جبة في حياتي ولا ايه",
+      "whisper_text": "اشتركوا في القناة",
+      "cohere_text": "دي احلى جبة في حياتي ولا ايه",
+      "text_source": "cohere",
+      "review_required": true,
+      "review_reason": "text_sources_disagree",
+      "text_similarity": 0.36
+    }
+  ]
+}

@@ -1,0 +1,61 @@
+{
+  "source": "4.mp4",
+  "model": "CohereLabs/cohere-transcribe-arabic-07-2026",
+  "language": "ar",
+  "segments": [
+    {
+      "start": 62.46,
+      "end": 63.46,
+      "text": "أي نعم",
+      "whisper_text": "حلو يا أمي"
+    },
+    {
+      "start": 63.46,
+      "end": 64.46,
+      "text": "واو",
+      "whisper_text": "تحسن"
+    },
+    {
+      "start": 64.46,
+      "end": 66.46,
+      "text": "منذ الآن ستتعلمين",
+      "whisper_text": "مرحبا بك يا ربي"
+    },
+    {
+      "start": 66.46,
+      "end": 68.46,
+      "text": "وليدك يا شيخ",
+      "whisper_text": "مرحبا بك يا شيخ"
+    },
+    {
+      "start": 68.46,
+      "end": 69.46,
+      "text": "الخطيب",
+      "whisper_text": "خطير"
+    },
+    {
+      "start": 69.46,
+      "end": 71.46,
+      "text": "أنا فكرت في حاجة من كده قصدي",
+      "whisper_text": "أنا فكرت حاجة من كراف دي جات"
+    },
+    {
+      "start": 71.46,
+      "end": 72.46,
+      "text": "ما العلاوة دى",
+      "whisper_text": "ايه علامة دي"
+    },
+    {
+      "start": 72.46,
+      "end": 73.46,
+      "text": "ولكنني أعتقد أن هذا هو المكان الذي أراه",
+      "whisper_text": "انت خطير"
+    },
+    {
+      "start": 73.46,
+      "end": 74.46,
+      "text": "- بدر: الخمسين، الخمسين",
+      "whisper_text": "خطير"
+    }
+  ]
+}

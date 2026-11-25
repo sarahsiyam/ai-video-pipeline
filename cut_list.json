@@ -1,0 +1,48 @@
+{
+  "version": 2,
+  "source": "1.mp4",
+  "summary": {
+    "total_segments": 3,
+    "keep": 2,
+    "cut": 0,
+    "review": 1,
+    "original_duration": 33.52,
+    "estimated_kept_duration": 19.68,
+    "estimated_cut_duration": 0
+  },
+  "segments": [
+    {
+      "id": "seg_001",
+      "start": 0.0,
+      "end": 7.68,
+      "duration": 7.68,
+      "text": "لحظات الحلوة بتبدأ من الفطار لما تجمع عيلتك على ذوق مشنوق مع موجة كل حب جبلك يدي",
+      "action": "keep",
+      "reason": "speech",
+      "confidence": 0.85,
+      "review_required": false
+    },
+    {
+      "id": "seg_002",
+      "start": 7.68,
+      "end": 19.68,
+      "duration": 12.0,
+      "text": "كيري بطعمها الغني والقشطة بتدي لأولادك الطاقة اللي محتاجينها والضحكة اللي بتنور يومك كيري الطعم اللي بيجمعنا",
+      "action": "keep",
+      "reason": "speech",
+      "confidence": 0.85,
+      "review_required": false
+    },
+    {
+      "id": "seg_003",
+      "start": 19.68,
+      "end": 33.519683,
+      "duration": 13.84,
+      "text": "دي احلى جبة في حياتي ولا ايه",
+      "action": "review",
+      "reason": "transcription_uncertain",
+      "confidence": 0.5,
+      "review_required": true
+    }
+  ]
+}
