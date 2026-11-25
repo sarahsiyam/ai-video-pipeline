@@ -12,6 +12,14 @@ from video_utils import get_video_duration
 ALLOWED_CAPTION_STATUSES = {"pending", "approved", "rejected"}
 CUT_ACTIONS = {"keep", "cut", "review"}
 
+# Cut-accuracy settings in seconds.
+CUT_PAD_BEFORE_SECONDS = 0.10
+CUT_PAD_AFTER_SECONDS = 0.12
+MAX_WORD_SNAP_SECONDS = 0.35
+MIN_KEEP_SECONDS = 0.05
+AUDIO_FADE_SECONDS = 0.025
+_EPS = 1e-6
+
 
 def _time(value: Any, description: str) -> float:
     try:
@@ -75,6 +83,109 @@ def calculate_keep_intervals(
     if cursor < duration:
         keep.append((cursor, duration))
     return keep
+
+
+def collect_word_spans(
+    transcript: Any,
+    cut_segments: list[Any],
+) -> tuple[list[tuple[float, float]], list[tuple[float, float]]]:
+    """Return sorted kept-word and cut-word time spans from a transcript."""
+    if not isinstance(transcript, dict):
+        return [], []
+    cut_ids = {
+        str(segment.get("id"))
+        for segment in cut_segments
+        if isinstance(segment, dict) and segment.get("action") == "cut"
+    }
+    kept: list[tuple[float, float]] = []
+    cut: list[tuple[float, float]] = []
+    for segment in transcript.get("segments") or []:
+        if not isinstance(segment, dict):
+            continue
+        target = cut if str(segment.get("id")) in cut_ids else kept
+        for word in segment.get("words") or []:
+            if not isinstance(word, dict):
+                continue
+            try:
+                start = float(word["start"])
+                end = float(word["end"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if math.isfinite(start) and math.isfinite(end) and end > start:
+                target.append((start, end))
+    return sorted(kept), sorted(cut)
+
+
+def snap_and_pad_keep_intervals(
+    keep_intervals: list[tuple[float, float]],
+    duration: float,
+    kept_words: list[tuple[float, float]] | None = None,
+    cut_words: list[tuple[float, float]] | None = None,
+    pad_before: float = CUT_PAD_BEFORE_SECONDS,
+    pad_after: float = CUT_PAD_AFTER_SECONDS,
+    max_snap: float = MAX_WORD_SNAP_SECONDS,
+    min_keep: float = MIN_KEEP_SECONDS,
+) -> list[tuple[float, float]]:
+    """Snap interval edges to nearby kept words, pad, and merge overlaps."""
+    kept_words = kept_words or []
+    cut_words = cut_words or []
+    adjusted: list[tuple[float, float]] = []
+
+    for start, end in keep_intervals:
+        new_start, new_end = start, end
+
+        if start > _EPS:
+            for word_start, word_end in kept_words:
+                if word_start < start - _EPS and start + _EPS < word_end:
+                    if start - word_start <= max_snap:
+                        new_start = word_start
+                    break
+            floor = max(
+                (word_end for _, word_end in cut_words if word_end <= new_start + _EPS),
+                default=0.0,
+            )
+            new_start = max(new_start - pad_before, floor, 0.0)
+
+        if end < duration - _EPS:
+            for word_start, word_end in kept_words:
+                if word_start < end - _EPS and end + _EPS < word_end:
+                    if word_end - end <= max_snap:
+                        new_end = word_end
+                    break
+            ceiling = min(
+                (word_start for word_start, _ in cut_words if word_start >= new_end - _EPS),
+                default=duration,
+            )
+            new_end = min(new_end + pad_after, ceiling, duration)
+
+        new_start = max(0.0, min(new_start, duration))
+        new_end = max(0.0, min(new_end, duration))
+        if new_end > new_start:
+            adjusted.append((new_start, new_end))
+
+    merged: list[tuple[float, float]] = []
+    for start, end in sorted(adjusted):
+        if merged and start <= merged[-1][1] + _EPS:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return [(start, end) for start, end in merged if end - start >= min_keep]
+
+
+def cut_ranges_from_keep(
+    duration: float,
+    keep_intervals: list[tuple[float, float]],
+) -> list[tuple[float, float]]:
+    """Return the removed intervals as the complement of kept intervals."""
+    cuts = []
+    cursor = 0.0
+    for start, end in keep_intervals:
+        if start > cursor + _EPS:
+            cuts.append((cursor, start))
+        cursor = max(cursor, end)
+    if cursor < duration - _EPS:
+        cuts.append((cursor, duration))
+    return cuts
 
 
 def shift_caption_times(
@@ -213,6 +324,8 @@ def build_ass_document(
 def build_filter_graph(
     keep_intervals: list[tuple[float, float]],
     ass_path: Path | None = None,
+    total_duration: float | None = None,
+    fade_seconds: float = AUDIO_FADE_SECONDS,
 ) -> tuple[str, str]:
     if not keep_intervals:
         raise ValueError("cut list removes the entire video")
@@ -223,10 +336,17 @@ def build_filter_graph(
             f"[0:v]trim=start={start:.6f}:end={end:.6f},"
             f"setpts=PTS-STARTPTS[v{index}]"
         )
-        filters.append(
+        audio = (
             f"[0:a]atrim=start={start:.6f}:end={end:.6f},"
-            f"asetpts=PTS-STARTPTS[a{index}]"
+            "asetpts=PTS-STARTPTS"
         )
+        fade = min(fade_seconds, (end - start) / 2)
+        if fade > 0:
+            if start > _EPS:
+                audio += f",afade=t=in:st=0:d={fade:.3f}"
+            if total_duration is None or end < total_duration - 0.001:
+                audio += f",afade=t=out:st={end - start - fade:.6f}:d={fade:.3f}"
+        filters.append(f"{audio}[a{index}]")
 
     concat_inputs = "".join(
         f"[v{index}][a{index}]" for index in range(len(keep_intervals))
@@ -253,6 +373,8 @@ def export_video(
     no_captions: bool = False,
     font_name: str = "DejaVu Sans",
     font_size: int = 42,
+    transcript: dict[str, Any] | None = None,
+    snap_cuts: bool = True,
 ) -> tuple[list[tuple[float, float]], list[dict[str, Any]]]:
     if no_captions and burn_in:
         raise ValueError("--burn-in cannot be combined with --no-captions")
@@ -266,10 +388,20 @@ def export_video(
         raise ValueError("cut_list.json must contain a segments array")
 
     duration = get_video_duration(video)
-    cut_ranges = normalize_cut_ranges(duration, cut_segments)
     keep_intervals = calculate_keep_intervals(duration, cut_segments)
     if not keep_intervals:
         raise ValueError("cut list removes the entire video")
+    if snap_cuts:
+        kept_words, cut_words = collect_word_spans(transcript, cut_segments)
+        keep_intervals = snap_and_pad_keep_intervals(
+            keep_intervals,
+            duration,
+            kept_words,
+            cut_words,
+        )
+        if not keep_intervals:
+            raise ValueError("cut list removes the entire video")
+    cut_ranges = cut_ranges_from_keep(duration, keep_intervals)
 
     captions = select_approved_captions(
         enrichment_segments,
@@ -298,6 +430,7 @@ def export_video(
         filter_graph, video_label = build_filter_graph(
             keep_intervals,
             ass_path=temporary_ass,
+            total_duration=duration,
         )
         command = [
             "ffmpeg",
@@ -349,6 +482,12 @@ def main() -> int:
     parser.add_argument("--no-captions", action="store_true")
     parser.add_argument("--font-name", default="DejaVu Sans")
     parser.add_argument("--font-size", type=int, default=42)
+    parser.add_argument("--transcript", default="transcript_final.json")
+    parser.add_argument(
+        "--no-snap",
+        action="store_true",
+        help="disable word snapping and padding (old behaviour)",
+    )
     args = parser.parse_args()
 
     try:
@@ -358,6 +497,8 @@ def main() -> int:
             raise ValueError("cut_list.json must contain a JSON object")
         if not isinstance(enrichment, dict):
             raise ValueError("enrichment.json must contain a JSON object")
+        transcript_path = Path(args.transcript)
+        transcript = _read_json(transcript_path) if transcript_path.is_file() else None
         intervals, captions = export_video(
             Path(args.video),
             cut_list,
@@ -368,6 +509,8 @@ def main() -> int:
             no_captions=args.no_captions,
             font_name=args.font_name,
             font_size=args.font_size,
+            transcript=transcript,
+            snap_cuts=not args.no_snap,
         )
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         parser.error(str(error))

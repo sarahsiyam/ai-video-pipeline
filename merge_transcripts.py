@@ -1,6 +1,7 @@
 import argparse
 import json
 import difflib
+import math
 import re
 from pathlib import Path
 
@@ -129,6 +130,40 @@ def apply_text_corrections(
         segment["text"] = segment["text"].replace(find_text, replacement, 1)
 
 
+def clean_word_timestamps(words, duration: float) -> list[dict]:
+    """Keep valid Whisper word timings, clipped to the video duration."""
+    cleaned = []
+    if not isinstance(words, list):
+        return cleaned
+    for word in words:
+        if not isinstance(word, dict):
+            continue
+        try:
+            word_start = float(word["start"])
+            word_end = float(word["end"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not math.isfinite(word_start) or not math.isfinite(word_end):
+            continue
+        word_start = max(0.0, min(word_start, duration))
+        word_end = max(word_start, min(word_end, duration))
+        if word_end <= word_start:
+            continue
+        try:
+            probability = round(float(word.get("probability") or 0.0), 3)
+        except (TypeError, ValueError):
+            probability = 0.0
+        if not math.isfinite(probability):
+            probability = 0.0
+        cleaned.append({
+            "start": round(word_start, 3),
+            "end": round(word_end, 3),
+            "word": str(word.get("word", "")).strip(),
+            "probability": probability,
+        })
+    return cleaned
+
+
 def merge_transcripts(
     video: Path,
     whisper_path: Path,
@@ -231,6 +266,10 @@ def merge_transcripts(
             "review_required": review_required,
             "review_reason": review_reason,
             "text_similarity": text_similarity,
+            "words": clean_word_timestamps(
+                whisper_segment.get("words"),
+                duration,
+            ),
         })
 
     apply_text_corrections(merged_segments, video, corrections_path)

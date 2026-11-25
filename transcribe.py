@@ -13,6 +13,7 @@ segments, info = model.transcribe(
     vad_filter=True,
     beam_size=5,
     condition_on_previous_text=False,
+    word_timestamps=True,
 )
 
 out = {"source": video, "model": model_name, "language": info.language, "segments": []}
@@ -22,10 +23,23 @@ for s in segments:
     end = max(start, min(float(s.end), duration))
     if end <= start:
         continue
+    words = []
+    for w in s.words or []:
+        word_start = max(0.0, min(float(w.start), duration))
+        word_end = max(word_start, min(float(w.end), duration))
+        if word_end <= word_start:
+            continue
+        words.append({
+            "start": round(word_start, 3),
+            "end": round(word_end, 3),
+            "word": w.word.strip(),
+            "probability": round(float(w.probability), 3),
+        })
     out["segments"].append({
         "start": start,
         "end": end,
         "text": s.text.strip(),
+        "words": words,
     })
 
 with open(output_path, "w", encoding="utf-8") as f:
