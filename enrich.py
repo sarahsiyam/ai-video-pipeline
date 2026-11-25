@@ -18,11 +18,49 @@ MOTION_IDEAS = {
     "slide_up": "Slide the visual up into view.",
     "zoom_in": "Gradually zoom in on the visual.",
 }
+CAPTION_STATUSES = {"pending", "approved", "rejected"}
+
+
+def _previous_caption_statuses(
+    previous_enrichment: dict[str, Any] | None,
+) -> dict[tuple[str, str], str]:
+    if previous_enrichment is None:
+        return {}
+    previous_segments = previous_enrichment.get("segments")
+    if not isinstance(previous_segments, list):
+        raise ValueError("previous enrichment must contain a segments array")
+
+    statuses = {}
+    for segment in previous_segments:
+        if not isinstance(segment, dict):
+            raise ValueError("previous enrichment segments must be objects")
+        caption = segment.get("caption")
+        if not isinstance(caption, dict):
+            raise ValueError(
+                f"previous segment {segment.get('segment_id', '<unknown>')} "
+                "must contain a caption object"
+            )
+        status = caption.get("status")
+        if status not in CAPTION_STATUSES:
+            raise ValueError(
+                f"previous segment {segment.get('segment_id', '<unknown>')} "
+                f"has invalid caption status: {status}"
+            )
+        segment_id = segment.get("segment_id")
+        text = caption.get("text")
+        if (
+            status in {"approved", "rejected"}
+            and isinstance(segment_id, str)
+            and isinstance(text, str)
+        ):
+            statuses[(segment_id, text)] = status
+    return statuses
 
 
 def build_enrichment(
     transcript: dict[str, Any],
     visual_plan: list[Any],
+    previous_enrichment: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     transcript_segments = transcript.get("segments")
     if not isinstance(transcript_segments, list):
@@ -35,6 +73,7 @@ def build_enrichment(
         for segment in transcript_segments
         if isinstance(segment, dict) and "id" in segment
     }
+    previous_statuses = _previous_caption_statuses(previous_enrichment)
 
     output_segments = []
     for segment in visual_plan:
@@ -68,7 +107,10 @@ def build_enrichment(
             "caption": {
                 "text": caption,
                 "direction": "rtl",
-                "status": "pending",
+                "status": previous_statuses.get(
+                    (segment_id, caption),
+                    "pending",
+                ),
             },
             "visual_idea": {
                 "type": visual_type,
@@ -103,10 +145,19 @@ def main() -> int:
     try:
         transcript = _read_json(Path(args.transcript))
         visual_plan = _read_json(Path(args.visual_plan))
+        output_path = Path(args.output)
+        previous_enrichment = (
+            _read_json(output_path) if output_path.is_file() else None
+        )
         if not isinstance(transcript, dict):
             raise ValueError("transcript_final.json must contain a JSON object")
-        result = build_enrichment(transcript, visual_plan)
-        Path(args.output).write_text(
+        if (
+            previous_enrichment is not None
+            and not isinstance(previous_enrichment, dict)
+        ):
+            raise ValueError("previous enrichment must contain a JSON object")
+        result = build_enrichment(transcript, visual_plan, previous_enrichment)
+        output_path.write_text(
             json.dumps(result, ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
