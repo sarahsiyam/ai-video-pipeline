@@ -2,3 +2,4 @@ faster-whisper
 av==16.0.1
 fastapi>=0.115
 httpx>=0.27
+uvicorn>=0.30
