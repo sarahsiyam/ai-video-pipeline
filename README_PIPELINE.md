@@ -42,3 +42,18 @@ Stage 7 cuts `action: "cut"` intervals and writes `exported.mp4` plus an ASS
 sidecar. Use `--burn-in` to render approved captions into the video, or
 `--no-captions` to explicitly export without captions when none are approved.
 For example: `.venv/bin/python pipeline.py 1.mp4 --burn-in`
+
+## Local cut review
+
+Install the web review dependencies with `.venv/bin/pip install -r requirements.txt`,
+then start the local Arabic RTL review screen:
+
+```bash
+.venv/bin/uvicorn cut_review_app:app --host 127.0.0.1 --port 8000
+```
+
+Open `http://127.0.0.1:8000/`. The screen edits `cut_list.json` and
+`enrichment.json`; changing caption text resets its status to `pending`, while
+unchanged segment IDs and caption text retain their existing approval status.
+The Export button runs `export.py` and writes its MP4 and ASS sidecar under
+`/tmp`. Export is an explicit action and is not run when starting the app.
