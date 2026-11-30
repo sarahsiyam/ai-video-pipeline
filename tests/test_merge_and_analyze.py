@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from analyze import analyze, classify_segment
+from language_model import build_model
 from merge_transcripts import merge_transcripts
 
 
@@ -30,7 +31,12 @@ class MergeAndAnalyzeTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-    def merge_sources(self, corrections_path=None):
+    def merge_sources(
+        self,
+        corrections_path=None,
+        lm_model_path=None,
+        whisper_nbest_path=None,
+    ):
         with patch("merge_transcripts.get_video_duration", return_value=33.52):
             return merge_transcripts(
                 self.video,
@@ -39,7 +45,24 @@ class MergeAndAnalyzeTests(unittest.TestCase):
                 self.output,
                 "cohere",
                 corrections_path,
+                lm_model_path,
+                whisper_nbest_path,
             )
+
+    def write_language_model(self):
+        model = build_model({
+            "version": 1,
+            "sentences": [
+                {"text": "انا بحب الشاي"},
+                {"text": "انا بحب الشاي جدا"},
+                {"text": "انا بحب الشاي كل يوم"},
+                {"text": "انا بحب الشاي دائما"},
+                {"text": "انا بحب القهوة"},
+            ],
+        })
+        path = self.temp / "lm_model.json"
+        path.write_text(json.dumps(model, ensure_ascii=False), encoding="utf-8")
+        return path
 
     def test_empty_cohere_falls_back_to_whisper(self):
         self.write_sources(
@@ -212,6 +235,101 @@ class MergeAndAnalyzeTests(unittest.TestCase):
         result = self.merge_sources(self.temp / "not-present.json")
 
         self.assertEqual(result["segments"][0]["text"], "ذوق مشنوق")
+
+    def test_lm_ranks_candidates_and_keeps_raw_source_text(self):
+        self.write_sources(
+            [{"start": 0.0, "end": 1.0, "text": "انا بحب الشاي"}],
+            [{"start": 0.0, "end": 1.0, "text": "انا بحب القهوة"}],
+        )
+
+        result = self.merge_sources(lm_model_path=self.write_language_model())
+
+        segment = result["segments"][0]
+        self.assertEqual(segment["text"], "انا بحب الشاي")
+        self.assertEqual(segment["text_source"], "whisper")
+        self.assertEqual(segment["whisper_text"], "انا بحب الشاي")
+        self.assertEqual(segment["cohere_text"], "انا بحب القهوة")
+
+    def test_lm_does_not_reintroduce_guard_rejected_cohere_text(self):
+        self.write_sources(
+            [{"start": 0.0, "end": 1.0, "text": "انا بحب الشاي"}],
+            [{"start": 0.0, "end": 1.0, "text": "no"}],
+        )
+        model = build_model({
+            "version": 1,
+            "sentences": [
+                {"text": "انا بحب الشاي"},
+                {"text": "انا بحب الشاي جدا"},
+                {"text": "انا بحب الشاي كل يوم"},
+                {"text": "no"},
+            ],
+        })
+        model_path = self.temp / "lm_model.json"
+        model_path.write_text(json.dumps(model, ensure_ascii=False), encoding="utf-8")
+
+        result = self.merge_sources(lm_model_path=model_path)
+
+        segment = result["segments"][0]
+        self.assertEqual(segment["text"], "انا بحب الشاي")
+        self.assertEqual(segment["text_source"], "whisper")
+        self.assertEqual(segment["cohere_text"], "no")
+
+    def test_correction_target_bypasses_lm_and_preserves_raw_text(self):
+        self.write_sources(
+            [{"start": 0.0, "end": 1.0, "text": "ذوق مشنوق"}],
+            [{"start": 0.0, "end": 1.0, "text": "ذوق مشنوق"}],
+        )
+        corrections = self.temp / "corrections.json"
+        corrections.write_text(
+            json.dumps({
+                "version": 1,
+                "corrections": [{
+                    "video": "1.mp4",
+                    "segment_id": "seg_001",
+                    "find": "ذوق مشنوق",
+                    "replace": "لقمة حلوة",
+                }],
+            }, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        model_path = self.write_language_model()
+
+        result = self.merge_sources(corrections, model_path)
+
+        segment = result["segments"][0]
+        self.assertEqual(segment["text"], "لقمة حلوة")
+        self.assertEqual(segment["whisper_text"], "ذوق مشنوق")
+        self.assertEqual(segment["cohere_text"], "ذوق مشنوق")
+
+    def test_lm_can_rank_whisper_nbest_alternatives(self):
+        self.write_sources(
+            [{"start": 0.0, "end": 1.0, "text": "انا بحب القهوة"}],
+            [{"start": 0.0, "end": 1.0, "text": "انا بحب العصير"}],
+        )
+        model_path = self.write_language_model()
+        nbest_path = self.temp / "whisper_nbest.json"
+        nbest_path.write_text(
+            json.dumps({
+                "version": 1,
+                "source": "1.mp4",
+                "segments": [{
+                    "start": 0.0,
+                    "end": 1.0,
+                    "alternatives": ["انا بحب الشاي"],
+                }],
+            }, ensure_ascii=False),
+            encoding="utf-8",
+        )
+
+        result = self.merge_sources(
+            lm_model_path=model_path,
+            whisper_nbest_path=nbest_path,
+        )
+
+        segment = result["segments"][0]
+        self.assertEqual(segment["text"], "انا بحب الشاي")
+        self.assertEqual(segment["text_source"], "whisper")
+        self.assertEqual(segment["whisper_text"], "انا بحب القهوة")
 
     def test_summary_counts_are_correct(self):
         data = {

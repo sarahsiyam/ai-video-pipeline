@@ -11,6 +11,7 @@ from video_utils import get_video_duration
 
 TEXT_BACKEND = os.getenv("TEXT_BACKEND", "cohere_local")
 FINAL_TRANSCRIPT = Path("transcript_final.json")
+MERGE_STATE = Path("transcript_final.merge_state.json")
 CUT_LIST = Path("cut_list.json")
 VISUAL_PLAN = Path("visual_plan.json")
 ENRICHMENT = Path("enrichment.json")
@@ -21,6 +22,14 @@ def output_is_newer(output: Path, input_paths: list[Path]) -> bool:
     if not output.is_file() or not all(path.is_file() for path in input_paths):
         return False
     return all(output.stat().st_mtime >= path.stat().st_mtime for path in input_paths)
+
+
+def merge_state_matches(expected: dict) -> bool:
+    try:
+        state = json.loads(MERGE_STATE.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    return state == expected
 
 
 def run_stage(command: list[str]) -> None:
@@ -238,17 +247,43 @@ def run_merge(
     cohere: Path,
     text_source: str,
     force: bool = False,
+    lm: str = "off",
+    lm_model: Path = Path("lm_model.json"),
+    whisper_nbest: Path | None = None,
 ) -> None:
     print("[merge] start", flush=True)
+    merge_state = {
+        "version": 1,
+        "video": str(video.resolve()),
+        "whisper": str(whisper.resolve()),
+        "cohere": str(cohere.resolve()) if text_source == "cohere" else None,
+        "corrections": str(CORRECTIONS.resolve()),
+        "text_source": text_source,
+        "lm": lm,
+        "lm_model": str(lm_model.resolve()) if lm == "on" else None,
+        "whisper_nbest": (
+            str(whisper_nbest.resolve())
+            if lm == "on" and whisper_nbest is not None
+            else None
+        ),
+    }
     merge_inputs = [video, whisper]
     if text_source == "cohere" and cohere.is_file():
         merge_inputs.append(cohere)
     if CORRECTIONS.is_file():
         merge_inputs.append(CORRECTIONS)
-    if not force and output_is_newer(FINAL_TRANSCRIPT, merge_inputs):
+    if lm == "on":
+        merge_inputs.append(lm_model)
+        if whisper_nbest is not None:
+            merge_inputs.append(whisper_nbest)
+    if (
+        not force
+        and merge_state_matches(merge_state)
+        and output_is_newer(FINAL_TRANSCRIPT, merge_inputs)
+    ):
         print("[merge] done (skipped: transcript_final.json is newer)", flush=True)
         return
-    run_stage([
+    command = [
         sys.executable,
         "merge_transcripts.py",
         "--video",
@@ -263,7 +298,18 @@ def run_merge(
         str(FINAL_TRANSCRIPT),
         "--text-source",
         text_source,
-    ])
+        "--lm",
+        lm,
+    ]
+    if lm == "on":
+        command.extend(["--lm-model", str(lm_model)])
+        if whisper_nbest is not None:
+            command.extend(["--whisper-nbest", str(whisper_nbest)])
+    run_stage(command)
+    MERGE_STATE.write_text(
+        json.dumps(merge_state, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
     print("[merge] done", flush=True)
 
 
@@ -360,10 +406,15 @@ def main() -> int:
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--merge-only", action="store_true")
     parser.add_argument("--export-output", default="exported.mp4")
+    parser.add_argument("--lm", choices=("on", "off"), default="off")
+    parser.add_argument("--lm-model", type=Path, default=Path("lm_model.json"))
+    parser.add_argument("--whisper-nbest", type=Path)
     export_options = parser.add_mutually_exclusive_group()
     export_options.add_argument("--burn-in", action="store_true")
     export_options.add_argument("--no-captions", action="store_true")
     args = parser.parse_args()
+    if args.whisper_nbest is not None and args.lm != "on":
+        parser.error("--whisper-nbest requires --lm on")
 
     video = Path(args.video) if args.video else None
     if args.check:
@@ -382,7 +433,16 @@ def main() -> int:
         if not whisper.is_file():
             print(f"Error: Whisper transcript not found: {whisper}", flush=True)
             return 1
-        run_merge(video, whisper, cohere, args.text_source, force=True)
+        run_merge(
+            video,
+            whisper,
+            cohere,
+            args.text_source,
+            force=True,
+            lm=args.lm,
+            lm_model=args.lm_model,
+            whisper_nbest=args.whisper_nbest,
+        )
         run_analyze(video, force=True)
         run_visual_plan()
         run_enrichment()
@@ -397,7 +457,15 @@ def main() -> int:
     run_whisper(video, whisper)
     if args.text_source == "cohere":
         run_cohere(video, whisper, cohere, cache)
-    run_merge(video, whisper, cohere, args.text_source)
+    run_merge(
+        video,
+        whisper,
+        cohere,
+        args.text_source,
+        lm=args.lm,
+        lm_model=args.lm_model,
+        whisper_nbest=args.whisper_nbest,
+    )
     run_analyze(video)
     run_visual_plan()
     run_enrichment()
