@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>مراجعة القصّ والترجمة</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: system-ui, sans-serif;
+      background: #f5f6f8;
+      color: #17212b;
+    }
+    body { margin: 0; }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 1;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      padding: 1rem max(1rem, calc((100% - 900px) / 2));
+      background: #fff;
+      border-bottom: 1px solid #d8dee5;
+    }
+    h1 { margin: 0; font-size: 1.25rem; }
+    main { max-width: 900px; margin: 1rem auto; padding: 0 1rem 2rem; }
+    #segments { display: grid; gap: .8rem; }
+    article {
+      padding: 1rem;
+      background: #fff;
+      border: 1px solid #d8dee5;
+      border-radius: .75rem;
+    }
+    .segment-heading, .controls, .caption-controls {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: .6rem;
+    }
+    .segment-heading { justify-content: space-between; margin-bottom: .75rem; }
+    .segment-id { font-weight: 700; }
+    .meta { color: #526170; font-size: .9rem; }
+    label { display: grid; gap: .3rem; }
+    .text-label { margin: .8rem 0; }
+    textarea, select, button {
+      font: inherit;
+      border: 1px solid #9aa8b5;
+      border-radius: .4rem;
+      padding: .5rem .65rem;
+    }
+    textarea {
+      box-sizing: border-box;
+      width: 100%;
+      min-height: 5rem;
+      resize: vertical;
+      direction: rtl;
+      text-align: right;
+    }
+    button { cursor: pointer; background: #fff; }
+    button.primary { color: #fff; border-color: #0759a5; background: #0759a5; }
+    button:disabled { opacity: .55; cursor: wait; }
+    .status { min-height: 1.4rem; margin: .4rem 0 0; color: #31516c; }
+    .status.error { color: #a32020; }
+    .badge { border-radius: 999px; padding: .15rem .55rem; background: #e8edf2; }
+    .badge.approved { color: #0c6335; background: #e1f4e9; }
+    .badge.rejected { color: #8d1c1c; background: #fae7e7; }
+    .badge.pending { color: #765300; background: #fff4d2; }
+    #export-status { max-width: 42rem; overflow-wrap: anywhere; }
+    @media (max-width: 560px) {
+      header { align-items: flex-start; flex-direction: column; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>مراجعة القصّ والترجمة</h1>
+    <div class="controls">
+      <button id="refresh" type="button">تحديث</button>
+      <button id="export" class="primary" type="button">تصدير</button>
+    </div>
+    <p id="export-status" class="status" role="status" aria-live="polite"></p>
+  </header>
+  <main>
+    <div id="segments" aria-live="polite"></div>
+  </main>
+  <script>
+    const segmentList = document.querySelector("#segments");
+    const exportStatus = document.querySelector("#export-status");
+
+    async function request(url, options = {}) {
+      const response = await fetch(url, {
+        headers: { "Content-Type": "application/json" },
+        ...options,
+      });
+      const body = await response.json();
+      if (!response.ok) {
+        throw new Error(body.detail || `HTTP ${response.status}`);
+      }
+      return body;
+    }
+
+    function element(tag, text, className) {
+      const node = document.createElement(tag);
+      if (text !== undefined) node.textContent = text;
+      if (className) node.className = className;
+      return node;
+    }
+
+    function renderSegment(segment) {
+      const card = element("article");
+      const heading = element("div", undefined, "segment-heading");
+      const id = element("span", segment.id, "segment-id");
+      const time = element(
+        "span",
+        `${Number(segment.start).toFixed(2)} – ${Number(segment.end).toFixed(2)} ث`,
+        "meta",
+      );
+      heading.append(id, time);
+
+      const metadata = element("div", undefined, "controls");
+      const actionLabel = element("label", "الإجراء");
+      const action = element("select");
+      if (segment.action === "review") {
+        const reviewOption = element("option", "بحاجة إلى مراجعة");
+        reviewOption.value = "review";
+        action.append(reviewOption);
+      }
+      for (const [value, label] of [["keep", "إبقاء"], ["cut", "قص"]]) {
+        const option = element("option", label);
+        option.value = value;
+        action.append(option);
+      }
+      action.value = segment.action;
+      actionLabel.append(action);
+
+      metadata.append(
+        actionLabel,
+        element("span", `السبب: ${segment.reason || "—"}`, "meta"),
+        element(
+          "span",
+          segment.review_required ? "مطلوب مراجعة النص" : "لا توجد مراجعة مطلوبة",
+          "meta",
+        ),
+      );
+
+      const textLabel = element("label", "النص", "text-label");
+      const text = element("textarea");
+      text.value = segment.text || "";
+      text.setAttribute("aria-label", `نص المقطع ${segment.id}`);
+      textLabel.append(text);
+
+      const controls = element("div", undefined, "controls");
+      const save = element("button", "حفظ المقطع", "primary");
+      save.type = "button";
+      save.disabled = segment.action === "review";
+      action.addEventListener("change", () => {
+        save.disabled = !["keep", "cut"].includes(action.value);
+        for (const button of captionControls.querySelectorAll("button")) {
+          button.disabled = !["keep", "cut"].includes(action.value);
+        }
+      });
+      const captionControls = element("div", undefined, "caption-controls");
+      captionControls.append(element("span", "حالة الترجمة:"));
+      if (segment.caption_status === null) {
+        captionControls.append(element("span", "تظهر الترجمة بعد إبقاء المقطع", "meta"));
+      } else {
+        const statusLabels = {
+          pending: "قيد المراجعة",
+          approved: "معتمدة",
+          rejected: "مرفوضة",
+        };
+        const badge = element(
+          "span",
+          statusLabels[segment.caption_status] || segment.caption_status,
+          `badge ${segment.caption_status}`,
+        );
+        captionControls.append(badge);
+        for (const [status, label] of [["approved", "اعتماد"], ["rejected", "رفض"]]) {
+          const button = element("button", label);
+          button.type = "button";
+          button.disabled = segment.action === "review";
+          button.addEventListener("click", async () => {
+            if (await saveSegment()) await setCaptionStatus(status);
+          });
+          captionControls.append(button);
+        }
+      }
+      controls.append(save, captionControls);
+
+      const message = element("p", "", "status");
+      message.setAttribute("role", "status");
+      save.addEventListener("click", saveSegment);
+
+      async function saveSegment() {
+        save.disabled = true;
+        try {
+          await request(`/api/segments/${encodeURIComponent(segment.id)}`, {
+            method: "PUT",
+            body: JSON.stringify({ action: action.value, text: text.value }),
+          });
+          message.textContent = "تم الحفظ";
+          await loadSegments();
+          return true;
+        } catch (error) {
+          message.textContent = error.message;
+          message.classList.add("error");
+          save.disabled = false;
+          return false;
+        }
+      }
+
+      async function setCaptionStatus(status) {
+        try {
+          await request(
+            `/api/segments/${encodeURIComponent(segment.id)}/caption`,
+            { method: "PUT", body: JSON.stringify({ status }) },
+          );
+          await loadSegments();
+        } catch (error) {
+          message.textContent = error.message;
+          message.classList.add("error");
+        }
+      }
+
+      card.append(heading, metadata, textLabel, controls, message);
+      return card;
+    }
+
+    async function loadSegments() {
+      segmentList.replaceChildren(element("p", "جارٍ تحميل المقاطع...", "status"));
+      try {
+        const data = await request("/api/segments");
+        segmentList.replaceChildren(...data.segments.map(renderSegment));
+      } catch (error) {
+        segmentList.replaceChildren(element("p", error.message, "status error"));
+      }
+    }
+
+    document.querySelector("#refresh").addEventListener("click", loadSegments);
+    document.querySelector("#export").addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      exportStatus.classList.remove("error");
+      exportStatus.textContent = "جارٍ التصدير...";
+      try {
+        const result = await request("/api/export", { method: "POST" });
+        exportStatus.textContent = `${result.message} — ${result.output}`;
+      } catch (error) {
+        exportStatus.textContent = error.message;
+        exportStatus.classList.add("error");
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    loadSegments();
+  </script>
+</body>
+</html>
