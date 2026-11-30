@@ -6,6 +6,12 @@
       "segment_id": "seg_001",
       "find": "ذوق مشنوق",
       "replace": "لقمة حلوة"
+    },
+    {
+      "video": "1.mp4",
+      "segment_id": "seg_001",
+      "find": "مع موجة كل حب جبلك يدي",
+      "replace": "معمولة بكل حب"
     }
   ]
 }

@@ -8,13 +8,14 @@
       "start": 0.0,
       "end": 7.68,
       "duration": 7.68,
-      "text": "لحظات الحلوة بتبدأ من الفطار لما تجمع عيلتك على لقمة حلوة مع موجة كل حب جبلك يدي",
+      "text": "لحظات الحلوة بتبدأ من الفطار لما تجمع عيلتك على لقمة حلوة معمولة بكل حب",
       "whisper_text": "الحظات الحلوة بتبدأ من الفطار. لما تجيب معها عائلتك على دقنة سنوات. معمولة كل حب. جبلي كيري",
       "cohere_text": "لحظات الحلوة بتبدأ من الفطار لما تجمع عيلتك على ذوق مشنوق مع موجة كل حب جبلك يدي",
       "text_source": "cohere",
       "review_required": false,
       "review_reason": null,
-      "text_similarity": 0.82
+      "text_similarity": 0.82,
+      "words": []
     },
     {
       "id": "seg_002",
@@ -27,7 +28,8 @@
       "text_source": "cohere",
       "review_required": false,
       "review_reason": null,
-      "text_similarity": 0.89
+      "text_similarity": 0.89,
+      "words": []
     },
     {
       "id": "seg_003",
@@ -40,7 +42,8 @@
       "text_source": "cohere",
       "review_required": true,
       "review_reason": "text_sources_disagree",
-      "text_similarity": 0.36
+      "text_similarity": 0.36,
+      "words": []
     }
   ]
 }

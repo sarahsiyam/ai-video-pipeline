@@ -5,3 +5,6 @@ __pycache__/
 *.log
 *.pid
 *.bak
+/corpus_txt/**
+!/corpus_txt/SOURCES.md
+/lm_corpus.txt
